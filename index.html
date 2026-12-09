@@ -132,6 +132,8 @@
   .home > .span{ grid-column:1 / -1; } .home .card{ margin:0; }
   .home .cogrid{ grid-template-columns:repeat(auto-fill, minmax(200px,1fr)); }
   .hr{ display:flex; flex-direction:column; gap:24px; min-width:0; } .hl{ min-width:0; }
+  .home.solo{ grid-template-columns:minmax(0,1fr); } .home.solo .tools .tgrid{ grid-template-columns:repeat(auto-fill, minmax(250px,1fr)); }
+  .sent{ font-size:14.5px; color:var(--soft); } .mf textarea.preview{ font-size:14.5px; line-height:1.5; background:#fafafa; }
   .tools{ display:grid; grid-template-columns:1fr; gap:20px; margin-top:6px; }
   .tools .tlink{ padding:14px 16px; } .tools .tname{ font-size:19px; } .tools .tdesc{ font-size:15px; } .tools .ttag{ margin-top:7px; }
   .fadd > div:first-child, .fadd > div:nth-child(2){ grid-column:span 2; }
@@ -213,7 +215,7 @@
   </div>
 
   <div class="bar" id="bar">
-    <input type="search" id="search" placeholder="Search companies and tools" aria-label="Search companies and tools">
+    <input type="search" id="search" placeholder="Search strategic accounts and tools" aria-label="Search strategic accounts and tools">
     <span class="grow"></span>
     <span class="sync" id="sync">Connecting…</span>
     <button class="btn" id="editBtn" type="button">Edit tools</button>
@@ -324,7 +326,7 @@
   const setPath = (o, p, v) => { const ks = p.split("/"); let x = o; for (let i = 0; i < ks.length - 1; i++){ if (typeof x[ks[i]] !== "object" || x[ks[i]] === null) x[ks[i]] = {}; x = x[ks[i]]; } if (v == null) delete x[ks[ks.length - 1]]; else x[ks[ks.length - 1]] = v; };
 
   let db = null, mode = "local";
-  let data = { sections:{}, tools:{}, companies:{}, focus:{}, seeded:false };
+  let data = { sections:{}, tools:{}, companies:{}, focus:{}, seeded:false, meetingEmail:{} };
   let editMode = false, search = "", week = mondayOf(new Date()), pending = false;
   const dead = {};   // tool id -> true when its page is not live yet
 
@@ -337,7 +339,7 @@
   function onData(raw){
     raw = raw || {};
     const cidNow = currentCompanyId(), before = cidNow ? JSON.stringify(data.companies[cidNow] || null) : null;
-    data = { sections: raw.sections || {}, tools: raw.tools || {}, companies: raw.companies || {}, focus: raw.focus || {}, seeded: !!raw.seeded, seedVersion: raw.seedVersion || (raw.seeded ? 1 : 0), dashboard: raw.dashboard || null, snapshot: raw.snapshot || null, gateway: raw.gateway || null };
+    data = { sections: raw.sections || {}, tools: raw.tools || {}, companies: raw.companies || {}, focus: raw.focus || {}, seeded: !!raw.seeded, seedVersion: raw.seedVersion || (raw.seeded ? 1 : 0), dashboard: raw.dashboard || null, snapshot: raw.snapshot || null, gateway: raw.gateway || null, meetingEmail: raw.meetingEmail || {} };
     if (!data.seeded) seed(); else if (data.seedVersion < SEED_VERSION) migrate();
     // someone else changing something unrelated must not reload the win map you are looking at
     const sameCompany = cidNow && JSON.stringify(data.companies[cidNow] || null) === before;
@@ -605,7 +607,7 @@
 
   function renderHome(){
     $("editBtn").textContent = editMode ? "Done editing" : "Edit tools"; $("editBtn").classList.toggle("on", editMode);
-    $("view").innerHTML = `<div class="home"><div class="hl">${renderFocus()}</div><div class="hr">${renderCompanies()}${renderTools()}</div>${renderStrategic()}${renderDashboard()}</div>`;
+    $("view").innerHTML = `<div class="home solo">${renderStrategic()}${renderTools()}</div>`;
   }
 
   /* ---------- strategic account management: a simple account plan per key account ---------- */
@@ -628,7 +630,7 @@
         <div class="sm-act">${shown.map(actionRow).join("") || `<span class="none">No next actions.</span>`}${more > 0 ? `<a class="muted" href="${attr(href)}">+${more} more</a>` : ""}<div><button type="button" class="link-btn" data-act="sa-add">+ Add action</button></div></div>
         <div class="sm-side"><div>${opps} ${opps === 1 ? "opportunity" : "opportunities"}</div><div class="${high ? "neg" : ""}">${risks.length} ${risks.length === 1 ? "risk" : "risks"}${high ? " (" + high + " high)" : ""}</div><a href="${attr(href)}">Open plan →</a></div></div>`;
     }).join("");
-    return `<section class="card span" id="strategic"><div class="sec-head"><h2>Strategic account management</h2></div>
+    return `<section class="card span" id="strategic"><div class="sec-head"><h2>Strategic account management</h2><span class="grow"></span>${lastSentText()}<button type="button" class="btn primary small" data-act="mail-actions">Email meeting actions</button></div>
       ${rows || `<div class="empty">No strategic accounts yet.</div>`}
       <form class="sadd" data-act="sm-add" autocomplete="off"><input name="name" list="stratList" placeholder="Add a strategic account: pick a company, or type a new one" aria-label="Strategic account"><button class="btn primary" type="submit">Add</button></form></section>`;
   }
@@ -751,6 +753,80 @@
   }
 
   /* ---------- modal ---------- */
+  /* ---------- email the strategic account actions after a pipeline meeting ---------- */
+  function lastSentText(){
+    const t = (data.meetingEmail || {}).lastSent;
+    return t ? `<span class="sent">Last emailed ${esc(new Date(t).toLocaleDateString("en-GB", { day:"numeric", month:"short" }))}</span>` : "";
+  }
+  function buildActionsEmail(intro, withDone){
+    const since = (data.meetingEmail || {}).lastSent || 0, accs = stratCompanies();
+    const line = a => a.text + (a.with ? " (with " + a.with + ")" : "") + (a.owner ? " – " + a.owner : "") + (a.date ? " – by " + shortDate(a.date) : "");
+    const text = [], html = [];
+    text.push(String(intro).replace(/\r?\n/g, "\r\n"), "");
+    html.push(`<p>${esc(intro).replace(/\n/g, "<br>")}</p>`);
+    accs.forEach(c => {
+      const open = sActions(c).filter(a => !a.done);
+      text.push(c.name.toUpperCase());
+      html.push(`<p style="margin:14px 0 4px"><b>${esc(c.name)}</b></p>`);
+      if (open.length){ open.forEach(a => text.push("• " + line(a))); html.push(`<ul style="margin:0">${open.map(a => `<li>${esc(a.text)}${a.with ? " (with " + esc(a.with) + ")" : ""}${a.owner ? " – <b>" + esc(a.owner) + "</b>" : ""}${a.date ? " – by " + esc(shortDate(a.date)) : ""}</li>`).join("")}</ul>`); }
+      else { text.push("• No open actions"); html.push(`<ul style="margin:0"><li>No open actions</li></ul>`); }
+      text.push("");
+    });
+    if (withDone && since){
+      const done = [];
+      accs.forEach(c => sActions(c).filter(a => a.done && (a.doneAt || 0) > since).forEach(a => done.push([c.name, a])));
+      if (done.length){
+        text.push("DONE SINCE THE LAST UPDATE"); done.forEach(([n, a]) => text.push("• " + n + ": " + a.text + (a.owner ? " – " + a.owner : ""))); text.push("");
+        html.push(`<p style="margin:14px 0 4px"><b>Done since the last update</b></p><ul style="margin:0">${done.map(([n, a]) => `<li>${esc(n)}: ${esc(a.text)}${a.owner ? " – " + esc(a.owner) : ""}</li>`).join("")}</ul>`);
+      }
+    }
+    text.push("Thanks");
+    html.push(`<p>Thanks</p>`);
+    return { text: text.join("\r\n"), html: `<div style="font-family:Aptos,Calibri,Arial,sans-serif;font-size:11pt">${html.join("")}</div>` };
+  }
+  function copyEmail(mail){
+    try {
+      if (navigator.clipboard && window.ClipboardItem) return navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([mail.html], { type:"text/html" }), "text/plain": new Blob([mail.text], { type:"text/plain" }) })]);
+      if (navigator.clipboard) return navigator.clipboard.writeText(mail.text);
+    } catch (e) {}
+    return Promise.reject();
+  }
+  function showEmailText(mail){
+    openModal({ title:"Copy the email", saveLabel:"Done", fields:[{ key:"t", label:"Too long to fill in automatically. Select all, copy and paste it into the message.", type:"textarea", rows:14, value:mail.text }], onSave: () => {} });
+  }
+  function emailActions(){
+    if (!stratCompanies().length){ toast("Add a strategic account first."); return; }
+    const m = data.meetingEmail || {}, today = new Date().toLocaleDateString("en-GB", { day:"numeric", month:"short", year:"numeric" });
+    openModal({ title:"Email meeting actions", saveLabel:"Open the email", fields:[
+      { key:"to", label:"Send to", type:"textarea", rows:3, value:m.to || "", required:true, placeholder:"Email addresses, separated by commas or semicolons", hint:"Remembered for next time." },
+      { key:"subject", label:"Subject", value:(m.subjectBase || "Pipeline review actions") + " – " + today, required:true },
+      { key:"intro", label:"Opening line", type:"textarea", rows:2, value:m.intro || "Hi all,\n\nHere are the strategic account actions from today’s pipeline review.", required:true },
+      { key:"done", label:"Also list actions ticked off since the last email?", type:"select", value:m.done || "yes", options:[["yes","Yes"],["no","No"]] },
+      { key:"app", label:"Open it in", type:"select", value:m.app || "desktop", options:[["desktop","Outlook (desktop app)"],["web","Outlook on the web"]] }],
+      onSave: v => {
+        const to = v.to.split(/[,;\s]+/).map(x => x.trim()).filter(x => /@/.test(x));
+        if (!to.length){ toast("Add at least one email address."); return false; }
+        const mail = buildActionsEmail(v.intro, v.done === "yes");
+        const subjectBase = v.subject.replace(/\s+–\s+\d{1,2} \w{3} \d{4}$/, "") || "Pipeline review actions";
+        patchMany({ "meetingEmail/to": to.join("; "), "meetingEmail/intro": v.intro, "meetingEmail/done": v.done, "meetingEmail/app": v.app, "meetingEmail/subjectBase": subjectBase, "meetingEmail/lastSent": Date.now() });
+        const copied = copyEmail(mail);
+        const enc = encodeURIComponent;
+        if (v.app === "web"){
+          let url = "https://outlook.office.com/mail/deeplink/compose?to=" + enc(to.join(";")) + "&subject=" + enc(v.subject) + "&body=" + enc(mail.text);
+          const long = url.length > 7000;
+          if (long) url = "https://outlook.office.com/mail/deeplink/compose?to=" + enc(to.join(";")) + "&subject=" + enc(v.subject);
+          window.open(url, "_blank", "noopener");
+          copied.then(() => toast(long ? "Email copied – paste it into the message." : "Email opened. A formatted copy is on your clipboard too."), () => { if (long) showEmailText(mail); });
+        } else {
+          let url = "mailto:" + to.map(enc).join(";") + "?subject=" + enc(v.subject) + "&body=" + enc(mail.text);
+          const long = url.length > 1900;
+          if (long) url = "mailto:" + to.map(enc).join(";") + "?subject=" + enc(v.subject);
+          location.href = url;
+          copied.then(() => toast(long ? "Email copied – paste it into the message." : "Email opened. A formatted copy is on your clipboard too."), () => { if (long) showEmailText(mail); });
+        }
+        render();
+      } });
+  }
   function openModal(o){
     const m = $("modal");
     const field = f => `<div class="mf"><label for="mf_${f.key}">${esc(f.label)}</label>${
@@ -934,7 +1010,8 @@
     else if (act === "pp-add") editMapPerson(currentCompanyId(), openOpp, null);
     else if (act === "pp-edit") editMapPerson(currentCompanyId(), openOpp, b.closest("[data-contact]").dataset.contact);
     else if (act === "s-toggle") { put("companies/" + sCid(b) + "/strategic/on", b.checked); render(); }
-    else if (act === "sa-done") { put("companies/" + sCid(b) + "/strategic/actions/" + b.closest("[data-aid]").dataset.aid + "/done", b.checked); render(); }
+    else if (act === "sa-done") { const ap = "companies/" + sCid(b) + "/strategic/actions/" + b.closest("[data-aid]").dataset.aid; patchMany({ [ap + "/done"]: b.checked, [ap + "/doneAt"]: b.checked ? Date.now() : null }); render(); }
+    else if (act === "mail-actions") emailActions();
     else if (act === "sa-add") editStratAction(sCid(b), null);
     else if (act === "sa-edit") editStratAction(sCid(b), b.closest("[data-aid]").dataset.aid);
     else if (act === "sr-add") editRisk(sCid(b), null);
